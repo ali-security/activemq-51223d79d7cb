@@ -85,6 +85,31 @@ public class JmxCreateNCTest {
     }
 
     @Test
+    public void testTransportSchemeBridgeAllowed() throws Exception {
+        // Test composite network connector uri
+        String name = proxy.addNetworkConnector("static:(tcp://localhost,amqp://localhost)");
+        proxy.removeNetworkConnector(name);
+
+        // Test composite with missing parens
+        name = proxy.addNetworkConnector("static:amqp://localhost,tcp://127.0.0.1:0");
+        proxy.removeNetworkConnector(name);
+
+        // verify direct connector as well
+        name = proxy.addNetworkConnector("static:stomp://localhost");
+        proxy.removeNetworkConnector(name);
+
+        // verify nested composite URI
+        name = proxy.addNetworkConnector(
+                "static:(static:(static:(tcp+ssl://localhost:0,auto+nio+ssl://localhost)))");
+        proxy.removeNetworkConnector(name);
+
+        // verify nested composite URI is not blocked when not using parens
+        name = proxy.addNetworkConnector(
+                "static:static:static:123://localhost:0,auto+nio+ssl://localhost");
+        proxy.removeNetworkConnector(name);
+    }
+
+    @Test
     public void testTransportSchemeBridgeBlocked() throws Exception {
         for (String deniedScheme : DENIED_TRANSPORT_SCHEMES) {
             LOG.info("verify testTransportSchemeBridgeBlocked scheme: {}", deniedScheme);
@@ -101,6 +126,14 @@ public class JmxCreateNCTest {
             assertEquals("Transport scheme '" + scheme + "' is not allowed", e.getMessage());
         }
 
+        // Test composite with missing parens
+        try {
+            proxy.addNetworkConnector("static:" + scheme + "://localhost,tcp://127.0.0.1:0");
+            fail("Should have failed trying to add connector bridge with scheme: " + scheme);
+        } catch (IllegalArgumentException e) {
+            assertEquals("Transport scheme '" + scheme + "' is not allowed", e.getMessage());
+        }
+
         // verify direct connector as well
         try {
             proxy.addNetworkConnector(scheme + "://localhost");
@@ -112,6 +145,14 @@ public class JmxCreateNCTest {
         try {
             // verify nested composite URI is blocked
             proxy.addNetworkConnector("static:(static:(static:(tcp://localhost:0," + scheme + "://localhost)))");
+            fail("Should have failed trying to add connector bridge with scheme: " + scheme);
+        } catch (IllegalArgumentException e) {
+            assertEquals("Transport scheme '" + scheme + "' is not allowed", e.getMessage());
+        }
+
+        try {
+            // verify nested composite URI is blocked when not using parens
+            proxy.addNetworkConnector("static:static:static:tcp://localhost:0," + scheme + "://localhost");
             fail("Should have failed trying to add connector bridge with scheme: " + scheme);
         } catch (IllegalArgumentException e) {
             assertEquals("Transport scheme '" + scheme + "' is not allowed", e.getMessage());
@@ -147,6 +188,49 @@ public class JmxCreateNCTest {
     }
 
     @Test
+    public void testMasterSlaveVmBrokerConfigBlocked() throws Exception {
+        // A masterslave discovery URI hands its nested vm URI to the VM transport, which
+        // would load the attacker supplied Spring XML context given by brokerConfig
+        String vmWithRemoteConfig = "vm://evil?brokerConfig=xbean:http://127.0.0.1:1/evil.xml";
+
+        try {
+            proxy.addNetworkConnector("masterslave:" + vmWithRemoteConfig + ",tcp://localhost:0");
+            fail("Should have failed trying to add masterslave connector bridge");
+        } catch (IllegalArgumentException e) {
+            assertEquals("Transport scheme 'masterslave' is not allowed", e.getMessage());
+        }
+
+        try {
+            proxy.addNetworkConnector("masterslave:(" + vmWithRemoteConfig + ",tcp://localhost:0)");
+            fail("Should have failed trying to add masterslave connector bridge");
+        } catch (IllegalArgumentException e) {
+            assertEquals("Transport scheme 'masterslave' is not allowed", e.getMessage());
+        }
+
+        try {
+            proxy.addNetworkConnector("static:masterslave:" + vmWithRemoteConfig);
+            fail("Should have failed trying to add masterslave connector bridge");
+        } catch (IllegalArgumentException e) {
+            assertEquals("Transport scheme 'masterslave' is not allowed", e.getMessage());
+        }
+
+        // A composite URI without parentheses must still have its nested URIs validated
+        try {
+            proxy.addNetworkConnector("static:" + vmWithRemoteConfig);
+            fail("Should have failed trying to add vm connector bridge");
+        } catch (IllegalArgumentException e) {
+            assertEquals("Transport scheme 'vm' is not allowed", e.getMessage());
+        }
+
+        try {
+            proxy.addConnector("static:tcp://localhost:0," + vmWithRemoteConfig);
+            fail("Should have failed trying to add vm connector");
+        } catch (IllegalArgumentException e) {
+            assertEquals("Transport scheme 'vm' is not allowed", e.getMessage());
+        }
+    }
+
+    @Test
     public void testDeniedSchemeCaseInsensitive() throws Exception {
         // Upper/mixed case variants of a denied scheme must not bypass the check
         for (String deniedScheme : DENIED_TRANSPORT_SCHEMES) {
@@ -175,9 +259,18 @@ public class JmxCreateNCTest {
 
         try {
             // verify nested composite URI with more than 5 levels is blocked. This has 6 nested
-            // (not including first wrapper url
+            // (not including first wrapper url)
             proxy.addNetworkConnector(
                     "static:(static:(static:(static:(static:(static:(tcp://localhost:0))))))");
+            fail("Should have failed trying to add more than 5 connector bridges");
+        } catch (IllegalArgumentException e) {
+            assertEquals("URI can't contain more than 5 nested composite URIs", e.getMessage());
+        }
+
+        try {
+            // verify nested composite URI with more than 5 levels is blocked without parens
+            proxy.addNetworkConnector(
+                    "static:static:static:static:static:static:tcp://localhost:0");
             fail("Should have failed trying to add more than 5 connector bridges");
         } catch (IllegalArgumentException e) {
             assertEquals("URI can't contain more than 5 nested composite URIs", e.getMessage());
