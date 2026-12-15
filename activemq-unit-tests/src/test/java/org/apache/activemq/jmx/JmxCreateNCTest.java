@@ -20,12 +20,16 @@ import org.apache.activemq.broker.BrokerService;
 import org.apache.activemq.broker.jmx.BrokerViewMBean;
 import org.apache.activemq.broker.jmx.NetworkConnectorViewMBean;
 import org.junit.After;
-import org.junit.AfterClass;
 import org.junit.Before;
 import org.junit.Test;
 
-import javax.management.ObjectName;
+import java.util.Locale;
 
+import javax.management.ObjectName;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import static org.apache.activemq.broker.jmx.BrokerView.DENIED_TRANSPORT_SCHEMES;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.fail;
@@ -33,10 +37,10 @@ import static org.junit.Assert.fail;
 /**
  * This test shows that when we create a network connector via JMX,
  * the NC/bridge shows up in the MBean Server
- *
- * @author <a href="http://www.christianposta.com/blog">Christian Posta</a>
  */
 public class JmxCreateNCTest {
+
+    private static final Logger LOG = LoggerFactory.getLogger(JmxCreateNCTest.class);
 
     private static final String BROKER_NAME = "jmx-broker";
 
@@ -81,36 +85,36 @@ public class JmxCreateNCTest {
     }
 
     @Test
-    public void testVmBridgeBlocked() throws Exception {
+    public void testTransportSchemeBridgeBlocked() throws Exception {
+        for (String deniedScheme : DENIED_TRANSPORT_SCHEMES) {
+            LOG.info("verify testTransportSchemeBridgeBlocked scheme: {}", deniedScheme);
+            testTransportSchemeBridgeBlocked(deniedScheme);
+        }
+    }
+
+    protected void testTransportSchemeBridgeBlocked(String scheme) throws Exception {
         // Test composite network connector uri
         try {
-            proxy.addNetworkConnector("static:(vm://localhost)");
-            fail("Should have failed trying to add vm connector bridge");
+            proxy.addNetworkConnector("static:(" + scheme + "://localhost)");
+            fail("Should have failed trying to add connector bridge with scheme: " + scheme);
         } catch (IllegalArgumentException e) {
-            assertEquals("VM scheme is not allowed", e.getMessage());
+            assertEquals("Transport scheme '" + scheme + "' is not allowed", e.getMessage());
         }
 
+        // verify direct connector as well
         try {
-            proxy.addNetworkConnector("multicast:(vm://localhost)");
-            fail("Should have failed trying to add vm connector bridge");
+            proxy.addNetworkConnector(scheme + "://localhost");
+            fail("Should have failed trying to add connector bridge with scheme: " + scheme);
         } catch (IllegalArgumentException e) {
-            assertEquals("VM scheme is not allowed", e.getMessage());
-        }
-
-        // verify direct vm as well
-        try {
-            proxy.addNetworkConnector("vm://localhost");
-            fail("Should have failed trying to add vm connector bridge");
-        } catch (IllegalArgumentException e) {
-            assertEquals("VM scheme is not allowed", e.getMessage());
+            assertEquals("Transport scheme '" + scheme + "' is not allowed", e.getMessage());
         }
 
         try {
             // verify nested composite URI is blocked
-            proxy.addNetworkConnector("static:(failover:(failover:(tcp://localhost:0,vm://localhost)))");
-            fail("Should have failed trying to add vm connector bridge");
+            proxy.addNetworkConnector("static:(static:(static:(tcp://localhost:0," + scheme + "://localhost)))");
+            fail("Should have failed trying to add connector bridge with scheme: " + scheme);
         } catch (IllegalArgumentException e) {
-            assertEquals("VM scheme is not allowed", e.getMessage());
+            assertEquals("Transport scheme '" + scheme + "' is not allowed", e.getMessage());
         }
     }
 
@@ -124,21 +128,42 @@ public class JmxCreateNCTest {
             proxy.addNetworkConnector("static:(" + vmWithRemoteConfig + ")");
             fail("Should have failed trying to add vm connector bridge");
         } catch (IllegalArgumentException e) {
-            assertEquals("VM scheme is not allowed", e.getMessage());
+            assertEquals("Transport scheme 'vm' is not allowed", e.getMessage());
         }
 
         try {
             proxy.addConnector(vmWithRemoteConfig);
             fail("Should have failed trying to add vm connector");
         } catch (IllegalArgumentException e) {
-            assertEquals("VM scheme is not allowed", e.getMessage());
+            assertEquals("Transport scheme 'vm' is not allowed", e.getMessage());
         }
 
         try {
-            proxy.addConnector("failover:(tcp://localhost:0,failover:(" + vmWithRemoteConfig + "))");
+            proxy.addConnector("static:(tcp://localhost:0,static:(" + vmWithRemoteConfig + "))");
             fail("Should have failed trying to add vm connector");
         } catch (IllegalArgumentException e) {
-            assertEquals("VM scheme is not allowed", e.getMessage());
+            assertEquals("Transport scheme 'vm' is not allowed", e.getMessage());
+        }
+    }
+
+    @Test
+    public void testDeniedSchemeCaseInsensitive() throws Exception {
+        // Upper/mixed case variants of a denied scheme must not bypass the check
+        for (String deniedScheme : DENIED_TRANSPORT_SCHEMES) {
+            String upper = deniedScheme.toUpperCase(Locale.ENGLISH);
+            try {
+                proxy.addNetworkConnector("static:(tcp://localhost:0," + upper + "://localhost)");
+                fail("Should have failed trying to add connector bridge with scheme: " + upper);
+            } catch (IllegalArgumentException e) {
+                assertEquals("Transport scheme '" + upper + "' is not allowed", e.getMessage());
+            }
+
+            try {
+                proxy.addConnector(upper + "://localhost");
+                fail("Should have failed trying to add connector with scheme: " + upper);
+            } catch (IllegalArgumentException e) {
+                assertEquals("Transport scheme '" + upper + "' is not allowed", e.getMessage());
+            }
         }
     }
 
@@ -152,7 +177,7 @@ public class JmxCreateNCTest {
             // verify nested composite URI with more than 5 levels is blocked. This has 6 nested
             // (not including first wrapper url
             proxy.addNetworkConnector(
-                    "static:(failover:(failover:(failover:(failover:(failover:(tcp://localhost:0))))))");
+                    "static:(static:(static:(static:(static:(static:(tcp://localhost:0))))))");
             fail("Should have failed trying to add more than 5 connector bridges");
         } catch (IllegalArgumentException e) {
             assertEquals("URI can't contain more than 5 nested composite URIs", e.getMessage());
