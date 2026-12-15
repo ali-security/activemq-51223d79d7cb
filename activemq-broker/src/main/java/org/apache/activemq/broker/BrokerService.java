@@ -125,6 +125,7 @@ import org.apache.activemq.util.ServiceStopper;
 import org.apache.activemq.util.StoreUtil;
 import org.apache.activemq.util.ThreadPoolUtils;
 import org.apache.activemq.util.TimeUtils;
+import org.apache.activemq.util.ValidatingObjectFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -272,6 +273,10 @@ public class BrokerService implements Service {
     private final List<Runnable> preShutdownHooks = new CopyOnWriteArrayList<>();
 
     static {
+
+        // reject service keys that traverse out of their directory for every
+        // FactoryFinder (transports, STOMP translators, MQTT strategies...)
+        ValidatingObjectFactory.install();
 
         try {
             ClassLoader loader = BrokerService.class.getClassLoader();

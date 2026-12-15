@@ -19,13 +19,14 @@ package org.apache.activemq.broker.region.group;
 import java.io.IOException;
 import java.util.Map;
 
-import org.apache.activemq.util.FactoryFinder;
 import org.apache.activemq.util.IOExceptionSupport;
 import org.apache.activemq.util.IntrospectionSupport;
 import org.apache.activemq.util.URISupport;
+import org.apache.activemq.util.ValidatingFactoryFinder;
 
 public class GroupFactoryFinder {
-    private static final FactoryFinder GROUP_FACTORY_FINDER = new FactoryFinder("META-INF/services/org/apache/activemq/groups/");
+    private static final ValidatingFactoryFinder<MessageGroupMapFactory> GROUP_FACTORY_FINDER =
+            new ValidatingFactoryFinder<>("META-INF/services/org/apache/activemq/groups/", MessageGroupMapFactory.class);
 
     private GroupFactoryFinder() {
     }
@@ -40,7 +41,7 @@ public class GroupFactoryFinder {
                 factoryType = factoryType.substring(0,p);
                 properties = URISupport.parseQuery(propertiesString);
             }
-            MessageGroupMapFactory result =  (MessageGroupMapFactory)GROUP_FACTORY_FINDER.newInstance(factoryType);
+            MessageGroupMapFactory result = GROUP_FACTORY_FINDER.newInstance(factoryType);
             if (properties != null && result != null){
                 IntrospectionSupport.setProperties(result,properties);
             }
