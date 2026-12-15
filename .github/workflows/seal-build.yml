@@ -1,0 +1,259 @@
+name: seal-build
+
+# Upstream ActiveMQ 5.15.x has no GitHub Actions CI (it builds on ASF Jenkins with
+# `mvn clean install`, per README.md). This workflow mirrors that build on the
+# toolchain recorded in the released activemq-broker-5.15.13.jar manifest
+# (Build-Jdk 1.8.0_172, Created-By Apache Maven 3.6.2).
+#
+# Legs:
+#   broker      - `mvn install -pl activemq-broker -am`: builds the published
+#                 activemq-broker jar + tests jar and runs the full test suites of
+#                 activemq-broker and every module it is built from
+#                 (openwire-generator, client, openwire-legacy, jaas).
+#   stomp/mqtt/amqp/unit-tests
+#               - the test classes of those modules that exercise broker/client
+#                 code paths later security fixes touch (SSL/NIO+SSL transports,
+#                 protocol converters, advisories, JMX, security, message types).
+#                 The lists also name the test classes that later security fixes
+#                 add (absent from the 5.15.13 tree, so surefire matches only the
+#                 existing ones here); once those fixes are applied they run too.
+#   web         - the full activemq-web suite.
+#   jdbc-store  - the full activemq-jdbc-store suite (JDBCPersistenceAdapter).
+#   spring      - the full activemq-spring suite (its pom carries later fixes).
+
+on:
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: "Surefire -Dtest selector; empty runs each leg's normal tests"
+        required: false
+        default: ""
+
+jobs:
+  build:
+    name: build (${{ matrix.leg }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: broker
+            modules: activemq-broker
+            tests: ""
+          - leg: stomp
+            modules: activemq-stomp
+            tests: StompTest,StompSslTest,StompNIOSSLTest,StompSslAuthTest,StompAutoSslTest,StompAutoNioSslTest,ProtocolConverterTest
+          - leg: mqtt
+            modules: activemq-mqtt
+            tests: MQTTTest,MQTTNIOSSLTest,MQTTAutoNioSslTest,MQTTAuthTest
+          - leg: amqp
+            modules: activemq-amqp
+            tests: JMSClientSslTest,JMSClientNioPlusSslTest,JMSClientAutoNioPlusSslTest,JMSInteroperabilityTest
+          - leg: web
+            modules: activemq-web
+            tests: ""
+          - leg: unit-tests
+            modules: activemq-unit-tests
+            tests: JmsTempDestinationTest,AdvisoryTests,BrokerServiceTest,XARecoveryBrokerTest,MBeanTest,SecureDLQTest,ActiveMQMapMessageTest,ActiveMQMessageTest,ActiveMQObjectMessageTest,ActiveMQStreamMessageTest,ActiveMQTextMessageTest,BrokerXmlConfigFromJNDITest,JmxCreateNCTest,DurableSyncNetworkBridgeTest,SimpleSecurityBrokerSystemTest,AutoNIOSslTransportBrokerTest,AutoSslTransportBrokerTest,NIOSSLBasicTest,NIOSSLTransportBrokerTest,SslTransportBrokerTest,JDBCPersistenceAdapterTest,TwoSecureBrokerRequestReplyTest,TransportConnectionStateValidationTest,FailedSubscriptionCleanupTest,DurableSyncNetworkBridgeAuthTest,VMTransportFactoryTest,RemoveSubscriptionClientIdTest,ActiveMQMessageFormatExceptionSelectorTest,DestinationViewTest,ActiveMQConnectionFactoryXBeanTest,DestinationAdminAuthzTest,XBeanSecurityTest,XBeanSecurityWithGuestTest,XBeanSecurityWithGuestNoCredentialsOnlyTest,TcpTransportBrokerTest,NIOTransportBrokerTest,AutoTransportBrokerTest,AutoNIOTransportBrokerTest,VMTransportBrokerTest,SslBrokerServiceTest,ForceDurableNetworkBridgeTest,VirtualConsumerDemandTest,NetworkDurableRecreationTest
+          - leg: jdbc-store
+            modules: activemq-jdbc-store
+            tests: ""
+          - leg: spring
+            modules: activemq-spring
+            tests: ""
+    env:
+      MAVEN_VERSION: 3.6.2
+      ZULU: zulu8.30.0.1-ca-jdk8.0.172-linux_x64
+      MAVEN_OPTS: -Xms256m -Xmx2g -Djava.awt.headless=true -Dhttps.protocols=TLSv1.2
+      LC_ALL: C.UTF-8
+      LANG: C.UTF-8
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache JDK and Maven downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/seal-tools
+          key: seal-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.ZULU }}-maven-${{ env.MAVEN_VERSION }}
+
+      - name: Cache Maven repository
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: m2-${{ runner.os }}-${{ matrix.leg }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            m2-${{ runner.os }}-${{ matrix.leg }}-
+            m2-${{ runner.os }}-
+
+      # Zulu 8u172 ships 2018-era root certificates; its cacerts is replaced with a
+      # current one from a JDK preinstalled on the runner image so Maven Central's
+      # TLS chain validates.
+      - name: Set up Zulu JDK 8u172 and Maven ${{ env.MAVEN_VERSION }}
+        run: |
+          set -e
+          CACERTS=""
+          for c in "$JAVA_HOME_8_X64/jre/lib/security/cacerts" "$JAVA_HOME_11_X64/lib/security/cacerts" \
+                   "$JAVA_HOME_17_X64/lib/security/cacerts" "$JAVA_HOME_21_X64/lib/security/cacerts" \
+                   /etc/ssl/certs/java/cacerts; do
+            if [ -f "$c" ]; then CACERTS="$c"; break; fi
+          done
+          echo "Using cacerts from: $CACERTS"
+          test -n "$CACERTS"
+          mkdir -p ~/seal-tools
+          if [ ! -f ~/seal-tools/zulu.tar.gz ]; then
+            curl -fsSL --retry 5 --retry-all-errors "https://cdn.azul.com/zulu/bin/${ZULU}.tar.gz" -o ~/seal-tools/zulu.tar.gz
+          fi
+          if [ ! -f ~/seal-tools/maven.tar.gz ]; then
+            curl -fsSL --retry 5 --retry-all-errors "https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz" -o ~/seal-tools/maven.tar.gz
+          fi
+          mkdir -p "$RUNNER_TEMP/jdk8u172"
+          tar xzf ~/seal-tools/zulu.tar.gz --strip-components=1 -C "$RUNNER_TEMP/jdk8u172"
+          cp "$CACERTS" "$RUNNER_TEMP/jdk8u172/jre/lib/security/cacerts"
+          tar xzf ~/seal-tools/maven.tar.gz -C "$RUNNER_TEMP"
+          echo "JAVA_HOME=$RUNNER_TEMP/jdk8u172" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/jdk8u172/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/apache-maven-${MAVEN_VERSION}/bin" >> "$GITHUB_PATH"
+
+      - name: Install upstream modules without tests (coverage legs)
+        if: matrix.leg != 'broker'
+        run: |
+          java -version
+          mvn -B -V -e install -pl "${{ matrix.modules }}" -am -DskipTests \
+            -Dmaven.javadoc.skip=true -Dgpg.skip=true -Drat.skip=true
+
+      - name: Build and test
+        shell: bash
+        run: |
+          java -version
+          SKIPS="-Dmaven.javadoc.skip=true -Dgpg.skip=true -Drat.skip=true"
+          FILTER_ARGS=""
+          if [ -n "${{ inputs.test-filter }}" ]; then
+            FILTER_ARGS="-Dtest=${{ inputs.test-filter }} -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false"
+          elif [ -n "${{ matrix.tests }}" ]; then
+            FILTER_ARGS="-Dtest=${{ matrix.tests }} -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false"
+          fi
+          if [ "${{ matrix.leg }}" = "broker" ]; then
+            mvn -B -V -e install -fae -pl activemq-broker -am $SKIPS $FILTER_ARGS
+          else
+            mvn -B -V -e install -fae -pl "${{ matrix.modules }}" $SKIPS $FILTER_ARGS
+          fi
+
+      - name: Surefire summary (per-test skip reasons and totals)
+        if: always()
+        shell: python
+        run: |
+          import glob, os, re
+          import xml.etree.ElementTree as ET
+          tot = dict(tests=0, failures=0, errors=0, skipped=0)
+          skips, fails, per_mod = [], [], {}
+          for f in sorted(glob.glob('**/target/surefire-reports/TEST-*.xml', recursive=True)):
+              try:
+                  root = ET.parse(f).getroot()
+              except Exception as e:
+                  print('unparseable report', f, e)
+                  continue
+              mod = f.split('/target/')[0]
+              m = per_mod.setdefault(mod, dict(tests=0, failures=0, errors=0, skipped=0))
+              for k in tot:
+                  v = int(root.get(k, 0) or 0)
+                  tot[k] += v
+                  m[k] += v
+              for tc in root.iter('testcase'):
+                  cls, name = tc.get('classname'), tc.get('name')
+                  sk = tc.find('skipped')
+                  if sk is not None:
+                      skips.append((mod, cls, name, (sk.get('message') or '').strip()))
+                  for tag in ('failure', 'error'):
+                      el = tc.find(tag)
+                      if el is not None:
+                          fails.append((mod, cls, name, tag, (el.get('message') or '')[:300]))
+
+          SKIPPY = r'@Ignore|assume|Assume'
+
+          def find_source(mod, fqcn):
+              rel = fqcn.replace('.', '/') + '.java'
+              p = os.path.join(mod, 'src/test/java', rel)
+              if os.path.exists(p):
+                  return p
+              hits = glob.glob('**/src/test/java/' + rel, recursive=True)
+              return hits[0] if hits else None
+
+          def class_chain(mod, cls):
+              chain, fqcn = [], cls
+              while fqcn and len(chain) < 5:
+                  path = find_source(mod, fqcn)
+                  if not path:
+                      break
+                  lines = open(path, encoding='utf-8', errors='replace').read().splitlines()
+                  simple = fqcn.split('.')[-1]
+                  chain.append((simple, lines))
+                  text = '\n'.join(lines)
+                  m = re.search(r'class\s+' + simple + r'\b[^{]*?\bextends\s+(\w+)', text)
+                  if not m:
+                      break
+                  sup = m.group(1)
+                  imp = re.search(r'import\s+([\w.]+\.' + sup + r')\s*;', text)
+                  fqcn = imp.group(1) if imp else fqcn.rsplit('.', 1)[0] + '.' + sup
+              return chain
+
+          def source_reason(mod, cls, name):
+              base = re.sub(r'[\[(].*$', '', name or '')
+              out = []
+              chain = class_chain(mod, cls or '')
+              for simple, lines in chain:
+                  for i, l in enumerate(lines):
+                      if re.match(r'\s*@Ignore', l) and 'class ' in ''.join(lines[i:i+4]):
+                          out.append('%s class-level: %s' % (simple, l.strip()))
+              for simple, lines in chain:
+                  found = False
+                  for i, l in enumerate(lines):
+                      if re.search(r'void\s+' + re.escape(base) + r'\s*\(', l):
+                          found = True
+                          end = i + 1
+                          while end < len(lines) and end < i + 60 and '@Test' not in lines[end]:
+                              end += 1
+                          for k, c in enumerate(lines[max(0, i-5):end], max(0, i-5)):
+                              if re.search(SKIPPY, c) or (k < i and c.strip().startswith('//')):
+                                  out.append('%s#%s: %s' % (simple, base, c.strip()))
+                          # no break: a @Test method often delegates to a same-named
+                          # overload that holds the Assume, so scan every overload
+                  if found:
+                      break
+              seen, uniq = set(), []
+              for r in out:
+                  if r not in seen:
+                      seen.add(r)
+                      uniq.append(r)
+              return uniq
+
+          print('=' * 72)
+          for mod, m in sorted(per_mod.items()):
+              print('MODULE %s: run=%d passed=%d failures=%d errors=%d skipped=%d'
+                    % (mod, m['tests'], m['tests'] - m['failures'] - m['errors'] - m['skipped'],
+                       m['failures'], m['errors'], m['skipped']))
+          print('SKIPPED TESTS (%d) - one line each: test [module] => reason' % len(skips))
+          for mod, cls, name, msg in skips:
+              parts = []
+              if msg:
+                  parts.append('message: ' + msg)
+              parts += source_reason(mod, cls, name)
+              if not parts:
+                  parts.append('UNRESOLVED (no message and no @Ignore/Assume found in source)')
+              print('SKIPPED: %s#%s [%s] => %s' % (cls, name, mod, ' | '.join(parts)))
+          print('=' * 72)
+          for mod, cls, name, tag, msg in fails:
+              print('%s: %s#%s [%s] %s' % (tag.upper(), cls, name, mod, msg))
+          passed = tot['tests'] - tot['failures'] - tot['errors'] - tot['skipped']
+          print('TOTAL: run=%d passed=%d failures=%d errors=%d skipped=%d'
+                % (tot['tests'], passed, tot['failures'], tot['errors'], tot['skipped']))
+
+      - name: Upload activemq-broker jars
+        if: matrix.leg == 'broker'
+        uses: actions/upload-artifact@v4
+        with:
+          name: activemq-broker
+          path: |
+            activemq-broker/target/activemq-broker-5.15.13.jar
+            activemq-broker/target/activemq-broker-5.15.13-tests.jar
+          if-no-files-found: error
