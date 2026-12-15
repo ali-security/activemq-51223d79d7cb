@@ -36,6 +36,7 @@ import org.apache.activemq.transport.Transport;
 import org.apache.activemq.transport.TransportServer;
 import org.apache.activemq.transport.auto.AutoTcpTransportServer;
 import org.apache.activemq.transport.auto.AutoTransportUtils;
+import org.apache.activemq.transport.nio.AutoNIOSSLTransport;
 import org.apache.activemq.transport.nio.NIOSSLTransport;
 import org.apache.activemq.transport.nio.NIOSSLTransportFactory;
 import org.apache.activemq.transport.tcp.TcpTransport.InitBuffer;
@@ -67,8 +68,13 @@ public class AutoNioSslTransportFactory extends NIOSSLTransportFactory implement
             @Override
             protected Transport createTransport(Socket socket, WireFormat format, SSLEngine engine, InitBuffer initBuffer,
                      ByteBuffer inputBuffer, TcpTransportFactory detectedFactory) throws IOException {
-                NIOSSLTransport nioSslTransport = (NIOSSLTransport) detectedFactory.createTransport(
-                        format, socket, engine, initBuffer, inputBuffer);
+                NIOSSLTransport nioSslTransport = null;
+                if (detectedFactory.getClass().equals(NIOSSLTransportFactory.class)) {
+                    nioSslTransport = new AutoNIOSSLTransport(format, socket, engine, initBuffer, inputBuffer);
+                } else {
+                    nioSslTransport = (NIOSSLTransport) detectedFactory.createTransport(
+                            format, socket, engine, initBuffer, inputBuffer);
+                }
 
                 if (format.getClass().toString().contains("MQTT")) {
                     if (!allowLinkStealingSet) {
