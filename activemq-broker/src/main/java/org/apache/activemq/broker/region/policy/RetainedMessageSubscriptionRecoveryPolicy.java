@@ -29,6 +29,7 @@ import org.apache.activemq.broker.region.Topic;
 import org.apache.activemq.command.ActiveMQDestination;
 import org.apache.activemq.command.Message;
 import org.apache.activemq.filter.DestinationFilter;
+import org.apache.activemq.util.MarshalledMessageValidator;
 
 /**
  * This implementation of {@link org.apache.activemq.broker.region.policy.SubscriptionRecoveryPolicy} will only keep the
@@ -50,6 +51,8 @@ public class RetainedMessageSubscriptionRecoveryPolicy implements SubscriptionRe
 
     public boolean add(ConnectionContext context, MessageReference node) throws Exception {
         final Message message = node.getMessage();
+        // the properties are unmarshaled to read the retain flag so make sure they are not corrupt
+        MarshalledMessageValidator.validateProperties(message);
         final Object retainValue = message.getProperty(RETAIN_PROPERTY);
         // retain property set to true
         final boolean retain = retainValue != null && Boolean.parseBoolean(retainValue.toString());

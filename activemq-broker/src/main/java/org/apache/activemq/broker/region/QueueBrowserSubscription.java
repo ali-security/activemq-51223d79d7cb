@@ -82,6 +82,14 @@ public class QueueBrowserSubscription extends QueueSubscription {
         return !browseDone && super.matches(node, context);
     }
 
+    // Queue browsers can just delegate to the original method and throw a JMSException which
+    // wil be caught and any message can be skipped if there is an error.
+    @Override
+    protected boolean matchesSelector(MessageReference node, MessageEvaluationContext context)
+            throws JMSException {
+        return evaluateSelectorExpression(context);
+    }
+
     /**
      * Since we are a browser we don't really remove the message from the queue.
      */

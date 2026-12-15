@@ -35,6 +35,7 @@ import org.apache.activemq.command.Message;
 import org.apache.activemq.command.ProducerInfo;
 import org.apache.activemq.filter.AnyDestination;
 import org.apache.activemq.state.ProducerState;
+import org.apache.activemq.util.MarshalledMessageValidator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -128,7 +129,7 @@ public class RedeliveryPlugin extends BrokerPluginSupport {
 
     @Override
     public boolean sendToDeadLetterQueue(ConnectionContext context, MessageReference messageReference, Subscription subscription, Throwable poisonCause) {
-        if (messageReference.isExpired()) {
+        if (messageReference.isExpired() || hasCorruptProperties(messageReference)) {
             // there are two uses of  sendToDeadLetterQueue, we are only interested in valid messages
             return super.sendToDeadLetterQueue(context, messageReference, subscription, poisonCause);
         } else {
@@ -164,6 +165,18 @@ public class RedeliveryPlugin extends BrokerPluginSupport {
                 LOG.error(toThrow.toString(), exception);
                 throw toThrow;
             }
+        }
+    }
+
+    // a message with corrupt properties can't be scheduled for redelivery as that
+    // unmarshals and updates its properties
+    private boolean hasCorruptProperties(MessageReference messageReference) {
+        try {
+            MarshalledMessageValidator.validateProperties(messageReference.getMessage());
+            return false;
+        } catch (IOException e) {
+            LOG.debug("Not scheduling redelivery of: {}, its properties are corrupt: {}", messageReference.getMessageId(), e.getMessage());
+            return true;
         }
     }
 

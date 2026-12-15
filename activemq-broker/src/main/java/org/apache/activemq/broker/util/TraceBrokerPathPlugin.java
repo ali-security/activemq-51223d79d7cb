@@ -20,6 +20,7 @@ import java.io.IOException;
 
 import org.apache.activemq.broker.BrokerPluginSupport;
 import org.apache.activemq.command.MessageDispatch;
+import org.apache.activemq.util.MarshalledMessageValidator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -51,6 +52,7 @@ public class TraceBrokerPathPlugin extends BrokerPluginSupport {
     public void preProcessDispatch(MessageDispatch messageDispatch) {
         try {
             if (messageDispatch != null && messageDispatch.getMessage() != null) {
+                MarshalledMessageValidator.validateProperties(messageDispatch.getMessage());
                 String brokerStamp = (String)messageDispatch.getMessage().getProperty(getStampProperty());
                 if (brokerStamp == null) {
                     brokerStamp = getBrokerName();

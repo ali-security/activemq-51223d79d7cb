@@ -47,6 +47,7 @@ import org.apache.activemq.usage.SystemUsage;
 import org.apache.activemq.util.ByteSequence;
 import org.apache.activemq.util.IdGenerator;
 import org.apache.activemq.util.LongSequenceGenerator;
+import org.apache.activemq.util.MarshalledMessageValidator;
 import org.apache.activemq.util.TypeConversionSupport;
 import org.apache.activemq.wireformat.WireFormat;
 import org.slf4j.Logger;
@@ -217,6 +218,10 @@ public class SchedulerBroker extends BrokerFilter implements JobListener {
     @Override
     public void send(ProducerBrokerExchange producerExchange, final Message messageSend) throws Exception {
         ConnectionContext context = producerExchange.getConnectionContext();
+
+        // the scheduling properties are read from every message, reject corrupt properties
+        // before they are unmarshaled
+        MarshalledMessageValidator.validateProperties(messageSend);
 
         final String jobId = (String) messageSend.getProperty(ScheduledMessage.AMQ_SCHEDULED_ID);
         final Object cronValue = messageSend.getProperty(ScheduledMessage.AMQ_SCHEDULED_CRON);

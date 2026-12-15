@@ -25,6 +25,7 @@ import org.apache.activemq.command.ActiveMQMessage;
 import org.apache.activemq.command.ActiveMQObjectMessage;
 import org.apache.activemq.command.ActiveMQStreamMessage;
 import org.apache.activemq.command.ActiveMQTextMessage;
+import org.apache.activemq.util.MarshalledMessageValidator;
 import org.fusesource.hawtbuf.UTF8Buffer;
 
 import javax.jms.DeliveryMode;
@@ -175,6 +176,7 @@ public final class OpenTypeSupport {
             rc.put(CompositeDataConstants.BROKER_PATH, Arrays.toString(m.getBrokerPath()));
             rc.put(CompositeDataConstants.ORIGINAL_DESTINATION, toString(m.getOriginalDestination()));
             try {
+                MarshalledMessageValidator.validateProperties(m);
                 rc.put(CompositeDataConstants.PROPERTIES, "" + m.getProperties());
             } catch (IOException e) {
                 rc.put(CompositeDataConstants.PROPERTIES, "");
@@ -241,6 +243,7 @@ public final class OpenTypeSupport {
 
         protected TabularDataSupport createTabularData(ActiveMQMessage m, TabularType type, Class valueType) throws IOException, OpenDataException {
             TabularDataSupport answer = new TabularDataSupport(type);
+            MarshalledMessageValidator.validateProperties(m);
             Set<Map.Entry<String,Object>> entries = m.getProperties().entrySet();
             for (Map.Entry<String, Object> entry : entries) {
                 Object value = entry.getValue();
@@ -332,8 +335,9 @@ public final class OpenTypeSupport {
             ActiveMQMapMessage m = (ActiveMQMapMessage)o;
             Map<String, Object> rc = super.getFields(o);
             try {
+                MarshalledMessageValidator.validateContent(m);
                 rc.put(CompositeDataConstants.CONTENT_MAP, "" + m.getContentMap());
-            } catch (JMSException e) {
+            } catch (IOException | JMSException e) {
                 rc.put(CompositeDataConstants.CONTENT_MAP, "");
             }
             return rc;
@@ -394,8 +398,9 @@ public final class OpenTypeSupport {
             ActiveMQTextMessage m = (ActiveMQTextMessage)o;
             Map<String, Object> rc = super.getFields(o);
             try {
+                MarshalledMessageValidator.validateContent(m);
                 rc.put(CompositeDataConstants.MESSAGE_TEXT, "" + m.getText());
-            } catch (JMSException e) {
+            } catch (IOException | JMSException e) {
                 rc.put(CompositeDataConstants.MESSAGE_TEXT, "");
             }
             return rc;

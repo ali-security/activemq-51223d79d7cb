@@ -71,6 +71,7 @@ import org.apache.activemq.usage.SystemUsage;
 import org.apache.activemq.util.BrokerSupport;
 import org.apache.activemq.util.IdGenerator;
 import org.apache.activemq.util.LongSequenceGenerator;
+import org.apache.activemq.util.MarshalledMessageValidator;
 import org.apache.activemq.util.ServiceStopper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -747,6 +748,16 @@ public class RegionBroker extends EmptyBroker {
                             // Prevent a DLQ loop where same message is sent from a DLQ back to itself
                             if (deadLetterDestination.equals(message.getDestination())) {
                                 LOG.debug("Not re-adding to DLQ: {}, dest: {}", message.getMessageId(), message.getDestination());
+                                return false;
+                            }
+
+                            // The DLQ copy is stamped with properties which unmarshals the
+                            // existing ones, a message with corrupt properties can't be sent
+                            try {
+                                MarshalledMessageValidator.validateProperties(message);
+                            } catch (IOException e) {
+                                LOG.warn("Not sending message: {} to the DLQ: {}, its properties are corrupt: {}",
+                                        message.getMessageId(), deadLetterDestination, e.getMessage());
                                 return false;
                             }
 
