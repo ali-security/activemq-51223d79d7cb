@@ -242,7 +242,8 @@ public abstract class DynamicNetworkTestSupport {
         assertNotNull(connector);
 
         for (TransportConnection tc : connector.getConnections()) {
-            if (tc.getConnectionId().startsWith("networkConnector_")) {
+            final String connectionId = tc.getConnectionId();
+            if (connectionId != null && connectionId.startsWith("networkConnector_")) {
                 final Field bridgeField = TransportConnection.class.getDeclaredField("duplexBridge");
                 bridgeField.setAccessible(true);
                 return (DemandForwardingBridge) bridgeField.get(tc);
